@@ -42,8 +42,12 @@ class VideoDecoder(
 
     fun stop() {
         running = false
+        queue.clear()
+        if (Thread.currentThread() === thread) return
         thread.interrupt()
         runCatching { codec?.stop() }
+        // Wait briefly so the Surface is not released while the codec still uses it.
+        runCatching { thread.join(800) }
     }
 
     private fun decodeLoop() {
