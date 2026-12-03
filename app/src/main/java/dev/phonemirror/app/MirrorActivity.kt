@@ -50,9 +50,9 @@ class MirrorActivity : AppCompatActivity(), MirrorSession.Callback {
 
         textureView.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
             override fun onSurfaceTextureAvailable(st: SurfaceTexture, width: Int, height: Int) {
+                session?.stop()
                 outputSurface?.release()
                 outputSurface = Surface(st)
-                session?.stop()
                 session = MirrorSession(
                     applicationContext,
                     host,
