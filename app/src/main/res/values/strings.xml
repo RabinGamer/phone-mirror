@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Phone Mirror</string>
+    <string name="title">Phone Mirror</string>
+    <string name="subtitle">Mirror another Android phone over Wi-Fi using its Wireless debugging pairing code.</string>
+    <string name="instructions">On Phone A: Settings → Developer options → Wireless debugging.\n\n1. Tap “Pair device with pairing code”. Keep that dialog open.\n2. Enter Phone A\'s IP, the pairing port and the 6-digit code here, then tap Pair.\n3. Close the dialog. Enter the connect port shown on the Wireless debugging screen, then tap Connect and mirror.</string>
+
+    <string name="label_host">Phone A IP address</string>
+    <string name="hint_host">192.168.1.23</string>
+    <string name="label_pair_port">Pairing port</string>
+    <string name="hint_pair_port">37000</string>
+    <string name="label_pair_code">6-digit pairing code</string>
+    <string name="hint_pair_code">123456</string>
+    <string name="label_connect_port">Connect port</string>
+    <string name="hint_connect_port">37123</string>
+
+    <string name="pair">Pair with Phone A</string>
+    <string name="connect">Connect and mirror</string>
+    <string name="status_ready">Ready.</string>
+    <string name="close">Close</string>
+    <string name="mirror_status">Starting…</string>
+</resources>
