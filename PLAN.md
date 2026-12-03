@@ -111,7 +111,7 @@ was already trusted during pairing. If it does appear, tap **Allow**.
 CLASSPATH=/data/local/tmp/scrcpy-server.jar app_process / \
   com.genymobile.scrcpy.Server 5.0.1 \
   scid=<random hex> log_level=info \
-  video=true audio=false control=false \
+  video=true audio=false control=true \
   tunnel_forward=true send_dummy_byte=false \
   max_size=1280 max_fps=30 video_bit_rate=8000000 cleanup=false
 ```
@@ -153,11 +153,44 @@ the queue is full so latency stays low.
 When Phone A rotates, the server sends a new session packet. The decoder is
 recreated with the new size and the video is letterboxed on screen.
 
+### Step 6 — Control socket and touch
+
+With `control=true` the server accepts a **second** socket, right after the
+video socket. The client must open both before it starts reading video, because
+the server waits for the control connection before sending the device name.
+
+Control messages are written to the second socket as big-endian binary:
+
+```text
+touch  (32 bytes): u8 type=2, u8 action, i64 pointerId,
+                   i32 x, i32 y, u16 screenW, u16 screenH,
+                   u16 pressure, i32 actionButton, i32 buttons
+key    (14 bytes): u8 type=0, u8 action, i32 keycode, i32 repeat, i32 meta
+text   (5 + n)   : u8 type=1, i32 byteLength, UTF-8 bytes
+scroll (21 bytes): u8 type=3, i32 x, i32 y, u16 screenW, u16 screenH,
+                   i16 hScroll, i16 vScroll, i32 buttons
+```
+
+`x`, `y`, `screenW` and `screenH` are in **video pixels**. The server maps them
+to the real device size and rotation itself. A touch on Phone B is therefore
+transformed with the inverse of the letterbox matrix before it is sent.
+
+Implemented controls:
+
+- Single-finger tap, drag and long-press.
+- Two-finger gestures (pinch, multi-finger taps) using Android pointer ids.
+- On-screen **Back**, **Home**, **Recent** and **Rotate** buttons.
+- A dedicated writer coroutine serializes messages so touch events never block
+  the UI thread.
+
+Still to add: hardware keyboard passthrough, clipboard sync, and a text field
+for typing into Phone A.
+
 ---
 
 ## 4. Build in small steps
 
-The repository is already at step 5. Each step is small enough to test alone.
+The repository is now at step 6. Each step is small enough to test alone.
 
 | Step | What | Status |
 |---|---|---|
@@ -167,20 +200,9 @@ The repository is already at step 5. Each step is small enough to test alone.
 | 3 | Open `localabstract` video socket, parse headers | **Done** |
 | 4 | MediaCodec H.264 → TextureView, fit/letterbox, rotation | **Done** |
 | 5 | Clear errors, status log, stop/cleanup, docs | **Done** |
-| 6 | Touch + keyboard control (control socket) | Next |
-| 7 | Audio, clipboard, mDNS port discovery, quality presets | Later |
+| 6 | Control socket, touch/multi-touch, Back/Home/Recent/Rotate | **Done** |
+| 7 | Keyboard text, clipboard, audio, mDNS discovery, presets | Next |
 | 8 | Saved-device screen, QR pairing, file transfer, recording | Later |
-
-### What step 6 needs
-
-To add control, start the server with `control=true`. The server then accepts a
-second socket after the video socket. Touch messages are a small binary
-protocol: type byte, action, pointer id, x, y, width, height, pressure, buttons.
-Then map `MotionEvent` coordinates from the letterboxed view back to Phone A's
-video coordinates. Keyboard text and key events follow the same idea.
-
-This MVP intentionally sets `control=false` so there is only one socket to get
-right first.
 
 ---
 
@@ -246,7 +268,7 @@ debugging off and on again changes the connect port.
 
 ## 7. Known limits of this MVP
 
-- **Video only.** No touch/keyboard control yet (step 6), no audio.
+- **Touch and navigation only.** No hardware keyboard, clipboard or audio yet.
 - Manual ports. No mDNS auto-discovery yet.
 - Fixed video settings: max 1280 px, 30 fps, 8 Mbps, H.264.
 - Android 8.0+ on Phone B (the app), Android 11+ on Phone A for pairing.
@@ -291,8 +313,9 @@ storage. Still:
 ```text
 app/src/main/java/dev/phonemirror/app/
   MainActivity.kt       IP / ports / code, pairing
-  MirrorActivity.kt     full-screen TextureView, lifecycle
-  MirrorSession.kt      connect → push → start → video socket
+  MirrorActivity.kt     full-screen TextureView, touch mapping, nav buttons
+  MirrorSession.kt      connect → push → start → video + control sockets
+  ControlProtocol.kt    scrcpy 5.0.1 touch/key/text/scroll serialization
   AdbIdentity.kt        RSA key + self-signed certificate
   SyncPush.kt           minimal ADB sync file push
   ScrcpyProtocol.kt     5.0.1 header parsing

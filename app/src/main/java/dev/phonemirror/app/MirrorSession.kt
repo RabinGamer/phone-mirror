@@ -12,10 +12,12 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import java.io.BufferedInputStream
 import java.io.DataInputStream
 import java.io.IOException
+import java.io.OutputStream
 import java.util.Locale
 import java.util.Random
 import java.util.concurrent.TimeUnit
@@ -64,7 +66,11 @@ class MirrorSession(
     private var adb: AdbConnection? = null
     private var shellStream: AdbStream? = null
     private var videoStream: AdbStream? = null
+    private var controlStream: AdbStream? = null
     private var decoder: VideoDecoder? = null
+
+    /** Serialized control messages, written by a dedicated coroutine. */
+    private val controlQueue = Channel<ByteArray>(1024)
 
     private var videoWidth = 0
     private var videoHeight = 0
@@ -125,8 +131,18 @@ class MirrorSession(
             status("Waiting for the video socket…")
             val video = openVideoSocket(connection, socketName)
             videoStream = video
-            status("Video socket opened. Reading stream…")
 
+            // With control=true the server accepts a second socket for input
+            // events, right after the video socket. It blocks until we connect,
+            // so this must happen before reading video.
+            status("Opening control socket…")
+            val control = openControlSocket(connection, socketName)
+            controlStream = control
+            startControlWriter(control)
+            startControlReader(control)
+            status("Control ready. Touch the screen to interact.")
+
+            status("Video socket opened. Reading stream…")
             readVideo(video)
         } catch (e: CancellationException) {
             // Normal shutdown.
@@ -153,7 +169,7 @@ class MirrorSession(
         return "CLASSPATH=${ScrcpyProtocol.REMOTE_JAR} app_process / " +
             "com.genymobile.scrcpy.Server ${ScrcpyProtocol.VERSION} " +
             "scid=$scidHex log_level=info " +
-            "video=true audio=false control=false " +
+            "video=true audio=false control=true " +
             "tunnel_forward=true send_dummy_byte=false " +
             "max_size=$MAX_SIZE max_fps=$MAX_FPS video_bit_rate=$BIT_RATE cleanup=false"
     }
@@ -175,6 +191,86 @@ class MirrorSession(
             "Could not open $socketName. Is Phone A still showing Wireless debugging?$suffix",
             last
         )
+    }
+
+    private fun openControlSocket(connection: AdbConnection, socketName: String): AdbStream {
+        val deadline = SystemClock.elapsedRealtime() + SERVER_START_TIMEOUT_MS
+        var last: Throwable? = null
+        while (running && SystemClock.elapsedRealtime() < deadline) {
+            try {
+                return connection.open("localabstract:$socketName")
+            } catch (t: Throwable) {
+                last = t
+                Thread.sleep(100)
+            }
+        }
+        throw IOException("Could not open the control socket.", last)
+    }
+
+    private fun startControlWriter(control: AdbStream) {
+        scope.launch {
+            val output: OutputStream = try {
+                control.openOutputStream()
+            } catch (t: Throwable) {
+                if (running) status("Control output unavailable: ${t.message ?: t.javaClass.simpleName}")
+                return@launch
+            }
+            try {
+                while (running) {
+                    val message = controlQueue.receive()
+                    output.write(message)
+                    output.flush()
+                }
+            } catch (_: Throwable) {
+                // Stream closed or session stopped.
+            } finally {
+                runCatching { output.close() }
+            }
+        }
+    }
+
+    private fun startControlReader(control: AdbStream) {
+        scope.launch {
+            runCatching {
+                val input = control.openInputStream()
+                val buffer = ByteArray(4096)
+                while (running) {
+                    // The server sends clipboard/ack messages here. We do not
+                    // use them yet, but draining keeps the socket healthy.
+                    if (input.read(buffer) < 0) break
+                }
+            }
+        }
+    }
+
+    // ---- Control API (called from the UI thread) ----
+
+    fun sendTouch(
+        action: Int,
+        pointerId: Long,
+        x: Int,
+        y: Int,
+        screenWidth: Int,
+        screenHeight: Int
+    ) {
+        if (screenWidth <= 0 || screenHeight <= 0) return
+        controlQueue.trySend(
+            ControlProtocol.touchMessage(action, pointerId, x, y, screenWidth, screenHeight)
+        )
+    }
+
+    fun sendKey(keycode: Int) {
+        controlQueue.trySend(ControlProtocol.keyMessage(ControlProtocol.KEY_ACTION_DOWN, keycode))
+        controlQueue.trySend(ControlProtocol.keyMessage(ControlProtocol.KEY_ACTION_UP, keycode))
+    }
+
+    fun sendText(text: String) {
+        if (text.isEmpty()) return
+        controlQueue.trySend(ControlProtocol.textMessage(text))
+    }
+
+    fun sendRotate() {
+        controlQueue.trySend(ControlProtocol.simpleMessage(ControlProtocol.TYPE_ROTATE_DEVICE))
     }
 
     private fun readVideo(video: AdbStream) {
@@ -263,6 +359,8 @@ class MirrorSession(
         decoder = null
         runCatching { videoStream?.close() }
         videoStream = null
+        runCatching { controlStream?.close() }
+        controlStream = null
         runCatching { shellStream?.close() }
         shellStream = null
         runCatching { adb?.close() }

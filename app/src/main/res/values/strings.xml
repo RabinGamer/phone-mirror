@@ -19,4 +19,8 @@
     <string name="status_ready">Ready.</string>
     <string name="close">Close</string>
     <string name="mirror_status">Starting…</string>
+    <string name="control_back">Back</string>
+    <string name="control_home">Home</string>
+    <string name="control_recents">Recent</string>
+    <string name="control_rotate">Rotate</string>
 </resources>

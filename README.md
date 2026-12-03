@@ -7,7 +7,8 @@ Android 11+ Wireless debugging, pushes the official `scrcpy-server.jar`, opens
 the video socket directly over ADB, and decodes H.264 with `MediaCodec` into a
 full-screen view.
 
-> This is a **video-only MVP**. Touch and keyboard control are the next step.
+> This is an early build with **touch and navigation control**. Audio, a full
+> keyboard and clipboard sync are still on the roadmap.
 > See [PLAN.md](PLAN.md) for the design, research and roadmap.
 
 ## Features
@@ -16,6 +17,8 @@ full-screen view.
 - Connect directly over ADB/TCP, no adb server and no PC.
 - Pushes and runs the official scrcpy 5.0.1 server.
 - Low-latency H.264 decoding with `MediaCodec`.
+- Touch input on Phone A: tap, drag, long-press and two-finger gestures.
+- On-screen **Back**, **Home**, **Recent** and **Rotate** buttons.
 - Handles rotation and letterboxes the video correctly.
 - GitHub Actions workflow builds the APK for you.
 
@@ -51,7 +54,8 @@ On Phone B:
 3. Enter the **connect port** shown on the Wireless debugging screen.
 4. Tap **Connect and mirror**. Tap **Allow** on Phone A if asked.
 
-The first frame usually appears within a few seconds.
+The first frame usually appears within a few seconds. Tap the mirrored screen to
+control Phone A. The buttons along the bottom send Back, Home, Recent and Rotate.
 
 ## Local build
 
@@ -66,7 +70,7 @@ The APK is at `app/build/outputs/apk/debug/app-debug.apk`.
 
 ## Limitations
 
-- Video only: no input control or audio yet.
+- No audio, hardware-keyboard passthrough or clipboard sync yet.
 - Fixed 1280 px / 30 fps / 8 Mbps H.264.
 - Manual pairing and connect ports (no mDNS discovery yet).
 - Debug-signed APK for personal use.

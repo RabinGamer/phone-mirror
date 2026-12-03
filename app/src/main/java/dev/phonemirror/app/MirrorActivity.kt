@@ -3,6 +3,7 @@ package dev.phonemirror.app
 import android.graphics.Matrix
 import android.graphics.SurfaceTexture
 import android.os.Bundle
+import android.view.MotionEvent
 import android.view.Surface
 import android.view.TextureView
 import android.view.WindowManager
@@ -14,6 +15,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 class MirrorActivity : AppCompatActivity(), MirrorSession.Callback {
     private lateinit var textureView: TextureView
@@ -24,6 +26,14 @@ class MirrorActivity : AppCompatActivity(), MirrorSession.Callback {
 
     private var videoWidth = 0
     private var videoHeight = 0
+
+    // Current letterbox transform, used to map touches back to video pixels.
+    private var videoScale = 0f
+    private var videoDx = 0f
+    private var videoDy = 0f
+
+    /** Pointer ids (from MotionEvent) currently injected into Phone A. */
+    private val activePointers = mutableSetOf<Int>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -39,6 +49,11 @@ class MirrorActivity : AppCompatActivity(), MirrorSession.Callback {
         textureView = findViewById(R.id.textureView)
         statusView = findViewById(R.id.mirrorStatus)
         findViewById<Button>(R.id.closeButton).setOnClickListener { finish() }
+        findViewById<Button>(R.id.backButton).setOnClickListener { sendKey(ControlProtocol.KEYCODE_BACK) }
+        findViewById<Button>(R.id.homeButton).setOnClickListener { sendKey(ControlProtocol.KEYCODE_HOME) }
+        findViewById<Button>(R.id.recentsButton).setOnClickListener { sendKey(ControlProtocol.KEYCODE_APP_SWITCH) }
+        findViewById<Button>(R.id.rotateButton).setOnClickListener { session?.sendRotate() }
+        textureView.setOnTouchListener { _, event -> handleTouch(event) }
 
         val host = intent.getStringExtra(MirrorSession.EXTRA_HOST)
         val port = intent.getIntExtra(MirrorSession.EXTRA_PORT, -1)
@@ -51,6 +66,7 @@ class MirrorActivity : AppCompatActivity(), MirrorSession.Callback {
         textureView.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
             override fun onSurfaceTextureAvailable(st: SurfaceTexture, width: Int, height: Int) {
                 session?.stop()
+                activePointers.clear()
                 outputSurface?.release()
                 outputSurface = Surface(st)
                 session = MirrorSession(
@@ -70,6 +86,7 @@ class MirrorActivity : AppCompatActivity(), MirrorSession.Callback {
             override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
                 session?.stop()
                 session = null
+                activePointers.clear()
                 outputSurface?.release()
                 outputSurface = null
                 return true
@@ -101,11 +118,18 @@ class MirrorActivity : AppCompatActivity(), MirrorSession.Callback {
     private fun updateTransform() {
         val viewWidth = textureView.width.toFloat()
         val viewHeight = textureView.height.toFloat()
-        if (videoWidth <= 0 || videoHeight <= 0 || viewWidth <= 0f || viewHeight <= 0f) return
+        if (videoWidth <= 0 || videoHeight <= 0 || viewWidth <= 0f || viewHeight <= 0f) {
+            videoScale = 0f
+            return
+        }
 
         val scale = min(viewWidth / videoWidth, viewHeight / videoHeight)
         val dx = (viewWidth - videoWidth * scale) / 2f
         val dy = (viewHeight - videoHeight * scale) / 2f
+
+        videoScale = scale
+        videoDx = dx
+        videoDy = dy
 
         val matrix = Matrix()
         matrix.setScale(scale, scale)
@@ -113,11 +137,95 @@ class MirrorActivity : AppCompatActivity(), MirrorSession.Callback {
         textureView.setTransform(matrix)
     }
 
+    private fun sendKey(keycode: Int) {
+        session?.sendKey(keycode)
+    }
+
+    /**
+     * Injects touches into Phone A. Coordinates are converted from the
+     * letterboxed view back to the video pixel space the server expects.
+     */
+    private fun handleTouch(event: MotionEvent): Boolean {
+        val session = session ?: return false
+        if (videoWidth <= 0 || videoHeight <= 0 || videoScale <= 0f) return false
+
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                val index = event.actionIndex
+                val id = event.getPointerId(index)
+                if (isInsideVideo(event.getX(index), event.getY(index))) {
+                    activePointers.add(id)
+                    sendTouch(session, ControlProtocol.ACTION_DOWN, id, event.getX(index), event.getY(index))
+                }
+            }
+
+            MotionEvent.ACTION_MOVE -> {
+                for (i in 0 until event.pointerCount) {
+                    val id = event.getPointerId(i)
+                    if (id in activePointers) {
+                        sendTouch(session, ControlProtocol.ACTION_MOVE, id, event.getX(i), event.getY(i))
+                    }
+                }
+            }
+
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
+                val index = event.actionIndex
+                val id = event.getPointerId(index)
+                if (activePointers.remove(id)) {
+                    sendTouch(session, ControlProtocol.ACTION_UP, id, event.getX(index), event.getY(index))
+                }
+            }
+
+            MotionEvent.ACTION_CANCEL -> {
+                for (i in 0 until event.pointerCount) {
+                    val id = event.getPointerId(i)
+                    if (activePointers.remove(id)) {
+                        sendTouch(session, ControlProtocol.ACTION_UP, id, event.getX(i), event.getY(i))
+                    }
+                }
+                activePointers.clear()
+            }
+        }
+        return true
+    }
+
+    private fun sendTouch(
+        session: MirrorSession,
+        action: Int,
+        pointerId: Int,
+        viewX: Float,
+        viewY: Float
+    ) {
+        session.sendTouch(
+            action,
+            pointerId.toLong(),
+            videoX(viewX),
+            videoY(viewY),
+            videoWidth,
+            videoHeight
+        )
+    }
+
+    private fun videoX(viewX: Float): Int =
+        (((viewX - videoDx) / videoScale).roundToInt()).coerceIn(0, videoWidth - 1)
+
+    private fun videoY(viewY: Float): Int =
+        (((viewY - videoDy) / videoScale).roundToInt()).coerceIn(0, videoHeight - 1)
+
+    private fun isInsideVideo(viewX: Float, viewY: Float): Boolean {
+        if (videoScale <= 0f) return false
+        return viewX >= videoDx &&
+            viewX <= videoDx + videoWidth * videoScale &&
+            viewY >= videoDy &&
+            viewY <= videoDy + videoHeight * videoScale
+    }
+
     override fun onDestroy() {
         session?.stop()
         session = null
         outputSurface?.release()
         outputSurface = null
+        activePointers.clear()
         super.onDestroy()
     }
 }
