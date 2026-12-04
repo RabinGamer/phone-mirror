@@ -1,8 +1,14 @@
 package dev.phonemirror.app
 
+import android.content.ContentValues
+import android.content.pm.ActivityInfo
+import android.graphics.Bitmap
 import android.graphics.Matrix
 import android.graphics.SurfaceTexture
+import android.os.Build
 import android.os.Bundle
+import android.os.Environment
+import android.provider.MediaStore
 import android.view.MotionEvent
 import android.view.Surface
 import android.view.TextureView
@@ -10,16 +16,28 @@ import android.view.WindowManager
 import android.widget.Button
 import android.widget.TextView
 import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.min
 import kotlin.math.roundToInt
 
 class MirrorActivity : AppCompatActivity(), MirrorSession.Callback {
     private lateinit var textureView: TextureView
     private lateinit var statusView: TextView
+    private lateinit var screenButton: Button
 
     private var session: MirrorSession? = null
     private var outputSurface: Surface? = null
@@ -35,6 +53,9 @@ class MirrorActivity : AppCompatActivity(), MirrorSession.Callback {
     /** Pointer ids (from MotionEvent) currently injected into Phone A. */
     private val activePointers = mutableSetOf<Int>()
 
+    private var screenOff = false
+    private var viewMode = AppPrefs.VIEW_AUTO
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_mirror)
@@ -48,12 +69,22 @@ class MirrorActivity : AppCompatActivity(), MirrorSession.Callback {
 
         textureView = findViewById(R.id.textureView)
         statusView = findViewById(R.id.mirrorStatus)
+        screenButton = findViewById(R.id.screenButton)
         findViewById<Button>(R.id.closeButton).setOnClickListener { finish() }
         findViewById<Button>(R.id.backButton).setOnClickListener { sendKey(ControlProtocol.KEYCODE_BACK) }
         findViewById<Button>(R.id.homeButton).setOnClickListener { sendKey(ControlProtocol.KEYCODE_HOME) }
         findViewById<Button>(R.id.recentsButton).setOnClickListener { sendKey(ControlProtocol.KEYCODE_APP_SWITCH) }
         findViewById<Button>(R.id.rotateButton).setOnClickListener { session?.sendRotate() }
+        findViewById<Button>(R.id.powerButton).setOnClickListener { sendKey(ControlProtocol.KEYCODE_POWER) }
+        findViewById<Button>(R.id.shotButton).setOnClickListener { captureScreenshot() }
+        findViewById<Button>(R.id.viewButton).setOnClickListener { showViewModeDialog() }
+        screenButton.setOnClickListener {
+            session?.setScreenOff(!screenOff)
+        }
         textureView.setOnTouchListener { _, event -> handleTouch(event) }
+
+        viewMode = AppPrefs.viewMode(this)
+        applyViewMode(viewMode, showToast = false)
 
         val host = intent.getStringExtra(MirrorSession.EXTRA_HOST)
         val port = intent.getIntExtra(MirrorSession.EXTRA_PORT, -1)
@@ -63,10 +94,14 @@ class MirrorActivity : AppCompatActivity(), MirrorSession.Callback {
             return
         }
 
+        val videoSettings = AppPrefs.videoSettings(this)
+
         textureView.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
             override fun onSurfaceTextureAvailable(st: SurfaceTexture, width: Int, height: Int) {
                 session?.stop()
                 activePointers.clear()
+                screenOff = false
+                screenButton.setText(R.string.screen_off)
                 outputSurface?.release()
                 outputSurface = Surface(st)
                 session = MirrorSession(
@@ -75,7 +110,10 @@ class MirrorActivity : AppCompatActivity(), MirrorSession.Callback {
                     port,
                     st,
                     outputSurface!!,
-                    this@MirrorActivity
+                    this@MirrorActivity,
+                    videoSettings.maxSize,
+                    videoSettings.maxFps,
+                    videoSettings.bitRate
                 ).also { it.start() }
             }
 
@@ -106,7 +144,15 @@ class MirrorActivity : AppCompatActivity(), MirrorSession.Callback {
         runOnUiThread {
             videoWidth = width
             videoHeight = height
+            applyMatchOrientation()
             updateTransform()
+        }
+    }
+
+    override fun onScreenOffChanged(off: Boolean) {
+        runOnUiThread {
+            screenOff = off
+            screenButton.setText(if (off) R.string.screen_on else R.string.screen_off)
         }
     }
 
@@ -140,6 +186,158 @@ class MirrorActivity : AppCompatActivity(), MirrorSession.Callback {
     private fun sendKey(keycode: Int) {
         session?.sendKey(keycode)
     }
+
+    // ---- View mode / orientation ----
+
+    private fun showViewModeDialog() {
+        val labels = arrayOf(
+            getString(R.string.view_auto),
+            getString(R.string.view_landscape),
+            getString(R.string.view_match)
+        )
+        val checked = when (viewMode) {
+            AppPrefs.VIEW_LANDSCAPE -> 1
+            AppPrefs.VIEW_MATCH -> 2
+            else -> 0
+        }
+        AlertDialog.Builder(this)
+            .setTitle(R.string.view_mode_title)
+            .setSingleChoiceItems(labels, checked) { dialog, which ->
+                dialog.dismiss()
+                applyViewMode(
+                    when (which) {
+                        1 -> AppPrefs.VIEW_LANDSCAPE
+                        2 -> AppPrefs.VIEW_MATCH
+                        else -> AppPrefs.VIEW_AUTO
+                    },
+                    showToast = true
+                )
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+    }
+
+    private fun applyViewMode(mode: String, showToast: Boolean) {
+        viewMode = mode
+        AppPrefs.setViewMode(this, mode)
+        when (mode) {
+            AppPrefs.VIEW_LANDSCAPE ->
+                requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+
+            AppPrefs.VIEW_MATCH -> applyMatchOrientation()
+            else ->
+                requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+        textureView.post { updateTransform() }
+        if (showToast) {
+            val label = when (mode) {
+                AppPrefs.VIEW_LANDSCAPE -> getString(R.string.view_landscape)
+                AppPrefs.VIEW_MATCH -> getString(R.string.view_match)
+                else -> getString(R.string.view_auto)
+            }
+            Toast.makeText(this, label, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    /** When enabled, rotate Phone B to match Phone A's video orientation. */
+    private fun applyMatchOrientation() {
+        if (viewMode != AppPrefs.VIEW_MATCH || videoWidth <= 0 || videoHeight <= 0) return
+        val target = if (videoWidth > videoHeight) {
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        } else if (videoHeight > videoWidth) {
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+        } else {
+            return
+        }
+        if (requestedOrientation != target) {
+            requestedOrientation = target
+        }
+    }
+
+    // ---- Screenshot ----
+
+    private fun captureScreenshot() {
+        val width = videoWidth
+        val height = videoHeight
+        if (width <= 0 || height <= 0) {
+            Toast.makeText(this, R.string.screenshot_not_ready, Toast.LENGTH_SHORT).show()
+            return
+        }
+        val bitmap = textureView.getBitmap(width, height)
+        if (bitmap == null) {
+            Toast.makeText(this, R.string.screenshot_not_ready, Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        Toast.makeText(this, R.string.screenshot_saving, Toast.LENGTH_SHORT).show()
+        lifecycleScope.launch {
+            try {
+                val location = withContext(Dispatchers.IO) { saveScreenshot(bitmap) }
+                Toast.makeText(
+                    this@MirrorActivity,
+                    getString(R.string.screenshot_saved, location),
+                    Toast.LENGTH_LONG
+                ).show()
+            } catch (t: Throwable) {
+                Toast.makeText(
+                    this@MirrorActivity,
+                    getString(R.string.screenshot_failed, t.message ?: t.javaClass.simpleName),
+                    Toast.LENGTH_LONG
+                ).show()
+            } finally {
+                bitmap.recycle()
+            }
+        }
+    }
+
+    private fun saveScreenshot(bitmap: Bitmap): String {
+        val name = "phonemirror_" +
+            SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date()) + ".png"
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val values = ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, name)
+                put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+                put(
+                    MediaStore.Images.Media.RELATIVE_PATH,
+                    Environment.DIRECTORY_PICTURES + "/PhoneMirror"
+                )
+                put(MediaStore.Images.Media.IS_PENDING, 1)
+            }
+            val uri = contentResolver.insert(
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                values
+            ) ?: throw IOException("Could not create the image entry.")
+
+            try {
+                contentResolver.openOutputStream(uri)?.use { output ->
+                    if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)) {
+                        throw IOException("PNG encoding failed.")
+                    }
+                } ?: throw IOException("Could not open the image file.")
+
+                values.clear()
+                values.put(MediaStore.Images.Media.IS_PENDING, 0)
+                contentResolver.update(uri, values, null, null)
+            } catch (t: Throwable) {
+                runCatching { contentResolver.delete(uri, null, null) }
+                throw t
+            }
+            return "Pictures/PhoneMirror/$name"
+        }
+
+        val base = getExternalFilesDir(Environment.DIRECTORY_PICTURES) ?: filesDir
+        val directory = File(base, "PhoneMirror").apply { mkdirs() }
+        val file = File(directory, name)
+        FileOutputStream(file).use { output ->
+            if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)) {
+                throw IOException("PNG encoding failed.")
+            }
+        }
+        return file.absolutePath
+    }
+
+    // ---- Touch ----
 
     /**
      * Injects touches into Phone A. Coordinates are converted from the

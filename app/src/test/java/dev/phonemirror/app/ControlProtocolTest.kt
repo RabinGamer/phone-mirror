@@ -75,6 +75,19 @@ class ControlProtocolTest {
     }
 
     @Test
+    fun displayPowerMessageMatchesScrcpyLayout() {
+        val off = ControlProtocol.displayPowerMessage(false)
+        assertEquals(2, off.size)
+        assertEquals(ControlProtocol.TYPE_SET_DISPLAY_POWER, off[0].u8())
+        assertEquals(0, off[1].u8())
+
+        val on = ControlProtocol.displayPowerMessage(true)
+        assertEquals(2, on.size)
+        assertEquals(ControlProtocol.TYPE_SET_DISPLAY_POWER, on[0].u8())
+        assertEquals(1, on[1].u8())
+    }
+
+    @Test
     fun scrollMessageMatchesScrcpyLayout() {
         val message = ControlProtocol.scrollMessage(
             x = 10,

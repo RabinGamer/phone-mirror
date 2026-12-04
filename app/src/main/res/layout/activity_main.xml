@@ -39,6 +39,38 @@
             android:textColor="#B0BEC5"
             android:textSize="13sp" />
 
+        <LinearLayout
+            android:id="@+id/savedDevicesSection"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="20dp"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/saved_devices_title"
+                android:textColor="#FFFFFF"
+                android:textSize="16sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:text="@string/saved_devices_hint"
+                android:textColor="#78909C"
+                android:textSize="12sp" />
+
+            <LinearLayout
+                android:id="@+id/savedDevicesContainer"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:orientation="vertical" />
+        </LinearLayout>
+
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -138,6 +170,14 @@
             android:maxLines="1"
             android:textColor="#FFFFFF"
             android:textColorHint="#607D8B" />
+
+        <Button
+            android:id="@+id/qualityButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:maxLines="2"
+            android:text="@string/quality_button" />
 
         <Button
             android:id="@+id/connectButton"

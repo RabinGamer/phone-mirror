@@ -23,4 +23,39 @@
     <string name="control_home">Home</string>
     <string name="control_recents">Recent</string>
     <string name="control_rotate">Rotate</string>
+    <string name="control_power">Power</string>
+    <string name="control_screenshot">Shot</string>
+    <string name="control_view">View</string>
+    <string name="screen_off">Screen off</string>
+    <string name="screen_on">Screen on</string>
+
+    <string name="saved_devices_title">Saved devices</string>
+    <string name="saved_devices_hint">Tap to reconnect. Long-press to forget.</string>
+    <string name="quality_button">Video quality</string>
+    <string name="quality_dialog_title">Video quality</string>
+    <string name="quality_low">Low — 720 px, 15 fps, 2 Mbps</string>
+    <string name="quality_medium">Medium — 1280 px, 30 fps, 8 Mbps</string>
+    <string name="quality_high">High — 1920 px, 60 fps, 16 Mbps</string>
+    <string name="quality_custom">Custom…</string>
+    <string name="quality_custom_title">Custom quality</string>
+    <string name="quality_max_size">Max resolution (px, 0 = native)</string>
+    <string name="quality_max_fps">Max FPS</string>
+    <string name="quality_bitrate">Bitrate (Mbps)</string>
+    <string name="quality_invalid">Enter a resolution of 0 or 240–3840, FPS 1–120, and bitrate 0.2–50 Mbps.</string>
+    <string name="quality_saved">Video quality saved. It applies to the next connection.</string>
+    <string name="apply">Apply</string>
+    <string name="cancel">Cancel</string>
+    <string name="forget_device_title">Forget device?</string>
+    <string name="forget_device_message">Remove %1$s from saved devices?</string>
+    <string name="forget">Forget</string>
+
+    <string name="screenshot_not_ready">The first video frame has not arrived yet.</string>
+    <string name="screenshot_saving">Saving screenshot…</string>
+    <string name="screenshot_saved">Screenshot saved: %1$s</string>
+    <string name="screenshot_failed">Screenshot failed: %1$s</string>
+
+    <string name="view_mode_title">View mode</string>
+    <string name="view_auto">Automatic (follow Phone B)</string>
+    <string name="view_landscape">Force landscape</string>
+    <string name="view_match">Match Phone A orientation</string>
 </resources>

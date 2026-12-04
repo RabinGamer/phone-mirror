@@ -43,6 +43,7 @@ object ControlProtocol {
     // Android key codes.
     const val KEYCODE_HOME = 3
     const val KEYCODE_BACK = 4
+    const val KEYCODE_POWER = 26
     const val KEYCODE_APP_SWITCH = 187
 
     private const val MAX_TEXT_BYTES = 300
@@ -120,6 +121,10 @@ object ControlProtocol {
 
     /** Messages with no payload, such as [TYPE_ROTATE_DEVICE]. */
     fun simpleMessage(type: Int): ByteArray = byteArrayOf(type.toByte())
+
+    /** TYPE_SET_DISPLAY_POWER: u8 type, u8 on. */
+    fun displayPowerMessage(on: Boolean): ByteArray =
+        byteArrayOf(TYPE_SET_DISPLAY_POWER.toByte(), if (on) 1 else 0)
 
     /** Matches sc_float_to_u16fp(): u16 fixed point in [0, 1]. */
     private fun u16FixedPoint(value: Float): Int {

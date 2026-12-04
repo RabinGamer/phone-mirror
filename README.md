@@ -7,9 +7,9 @@ Android 11+ Wireless debugging, pushes the official `scrcpy-server.jar`, opens
 the video socket directly over ADB, and decodes H.264 with `MediaCodec` into a
 full-screen view.
 
-> This is an early build with **touch and navigation control**. Audio, a full
-> keyboard and clipboard sync are still on the roadmap.
-> See [PLAN.md](PLAN.md) for the design, research and roadmap.
+> This is an early build with **touch, navigation, quality presets and quick
+> reconnect**. Audio, a full keyboard and clipboard sync are still on the
+> roadmap. See [PLAN.md](PLAN.md) for the design, research and roadmap.
 
 ## Features
 
@@ -18,7 +18,16 @@ full-screen view.
 - Pushes and runs the official scrcpy 5.0.1 server.
 - Low-latency H.264 decoding with `MediaCodec`.
 - Touch input on Phone A: tap, drag, long-press and two-finger gestures.
-- On-screen **Back**, **Home**, **Recent** and **Rotate** buttons.
+- On-screen **Back**, **Home**, **Recent**, **Rotate**, **Power** and **Shot**
+  buttons.
+- **Screen off** keeps mirroring while Phone A's display is dark.
+- **Saved devices** for one-tap reconnect, plus automatic retry with backoff
+  after a dropped connection.
+- **Video quality presets** (Low / Medium / High) and a custom resolution, FPS
+  and bitrate option.
+- **View modes**: follow Phone B, force landscape, or match Phone A's video
+  orientation.
+- **Screenshots** are saved to Phone B's Pictures/PhoneMirror folder.
 - Handles rotation and letterboxes the video correctly.
 - GitHub Actions workflow builds the APK for you.
 
@@ -55,7 +64,15 @@ On Phone B:
 4. Tap **Connect and mirror**. Tap **Allow** on Phone A if asked.
 
 The first frame usually appears within a few seconds. Tap the mirrored screen to
-control Phone A. The buttons along the bottom send Back, Home, Recent and Rotate.
+control Phone A. The buttons along the bottom send Back, Home, Recent, Rotate,
+Power and Shot (screenshot). **Screen off** turns Phone A's display off while
+keeping the mirror alive; the display is restored when the session ends.
+
+A successful connection is saved. Next time, tap the saved device on the main
+screen to reconnect. Choose **Video quality** before connecting; the setting
+applies to the next session. If the connection drops, the app retries with
+increasing delays (1 s, 2 s, 4 s … up to 30 s) and stops for pairing or
+authentication errors.
 
 ## Local build
 
@@ -71,8 +88,11 @@ The APK is at `app/build/outputs/apk/debug/app-debug.apk`.
 ## Limitations
 
 - No audio, hardware-keyboard passthrough or clipboard sync yet.
-- Fixed 1280 px / 30 fps / 8 Mbps H.264.
-- Manual pairing and connect ports (no mDNS discovery yet).
+- The connect port changes when Wireless debugging is restarted, so a saved
+  device only reconnects automatically while that port stays the same. mDNS
+  discovery is planned.
+- Network drops are retried, but a changed port needs a fresh connect.
+- Some DRM-protected apps appear black in the mirror and in screenshots.
 - Debug-signed APK for personal use.
 
 ## Security

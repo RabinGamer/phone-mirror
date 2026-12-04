@@ -113,7 +113,7 @@ CLASSPATH=/data/local/tmp/scrcpy-server.jar app_process / \
   scid=<random hex> log_level=info \
   video=true audio=false control=true \
   tunnel_forward=true send_dummy_byte=false \
-  max_size=1280 max_fps=30 video_bit_rate=8000000 cleanup=false
+  max_size=1280 max_fps=30 video_bit_rate=8000000 cleanup=true
 ```
 
 `tunnel_forward=true` means the server creates
@@ -169,6 +169,8 @@ key    (14 bytes): u8 type=0, u8 action, i32 keycode, i32 repeat, i32 meta
 text   (5 + n)   : u8 type=1, i32 byteLength, UTF-8 bytes
 scroll (21 bytes): u8 type=3, i32 x, i32 y, u16 screenW, u16 screenH,
                    i16 hScroll, i16 vScroll, i32 buttons
+display power (2): u8 type=10, u8 on
+rotate     (1 byte): u8 type=11
 ```
 
 `x`, `y`, `screenW` and `screenH` are in **video pixels**. The server maps them
@@ -179,12 +181,33 @@ Implemented controls:
 
 - Single-finger tap, drag and long-press.
 - Two-finger gestures (pinch, multi-finger taps) using Android pointer ids.
-- On-screen **Back**, **Home**, **Recent** and **Rotate** buttons.
+- On-screen **Back**, **Home**, **Recent**, **Rotate**, **Power** and **Shot**
+  buttons.
+- **Screen off** sends `TYPE_SET_DISPLAY_POWER` with `on=false`, so Phone A's
+  panel goes dark while the encoder keeps running. Ending the session sends
+  `on=true` and the server is started with `cleanup=true`, so the display is
+  never left dark.
 - A dedicated writer coroutine serializes messages so touch events never block
   the UI thread.
 
-Still to add: hardware keyboard passthrough, clipboard sync, and a text field
-for typing into Phone A.
+### Step 7 — 0.3 quality-of-life features
+
+- **Saved devices + retry.** A host/port/name is saved after the first video
+  frame arrives. Tapping it fills the form and connects again. A dropped
+  connection is rebuilt with exponential backoff (1, 2, 4, 8, 15, then 30
+  seconds, capped). Authentication and pairing failures stop the retry loop.
+- **Quality presets.** Low (720 px / 15 fps / 2 Mbps), Medium (1280 px / 30 fps
+  / 8 Mbps), High (1920 px / 60 fps / 16 Mbps), or a custom value. Settings are
+  saved and used when the next session starts.
+- **View modes.** Follow Phone B (automatic), force landscape, or match Phone
+  A's current video orientation. The video is always letterboxed without
+  stretching.
+- **Screenshots.** `TextureView.getBitmap()` captures the current frame and
+  saves a PNG through `MediaStore` (Android 10+) or the app's Pictures folder
+  (Android 8–9).
+
+Still to add: hardware keyboard passthrough, clipboard sync, recording, and file
+transfer (0.4); audio forwarding, mDNS discovery and file pull (0.5).
 
 ---
 
@@ -201,8 +224,9 @@ The repository is now at step 6. Each step is small enough to test alone.
 | 4 | MediaCodec H.264 → TextureView, fit/letterbox, rotation | **Done** |
 | 5 | Clear errors, status log, stop/cleanup, docs | **Done** |
 | 6 | Control socket, touch/multi-touch, Back/Home/Recent/Rotate | **Done** |
-| 7 | Keyboard text, clipboard, audio, mDNS discovery, presets | Next |
-| 8 | Saved-device screen, QR pairing, file transfer, recording | Later |
+| 7 | Saved devices, retry, power/screen-off, quality, view modes, screenshots (0.3) | **Done** |
+| 8 | Keyboard, clipboard, recording, file push (0.4) | Next |
+| 9 | Audio, mDNS discovery, file pull (0.5) | Later |
 
 ---
 
@@ -257,20 +281,33 @@ On **Phone B**:
 3. Wait for "Paired successfully".
 4. Close the pairing dialog on Phone A. The Wireless debugging screen now shows
    a **connect port**.
-5. Enter that connect port and tap **Connect and mirror**.
-6. If Phone A asks to allow USB debugging, tap **Allow**.
-7. The screen should appear after the server starts (usually 2–5 seconds).
+5. Optionally open **Video quality** and choose a preset or custom values.
+6. Enter that connect port and tap **Connect and mirror**.
+7. If Phone A asks to allow USB debugging, tap **Allow**.
+8. The screen should appear after the server starts (usually 2–5 seconds).
 
-The phone being mirrored must stay awake and connected. Turning Wireless
-debugging off and on again changes the connect port.
+After a successful connection, Phone A appears under **Saved devices** on the
+main screen. Tap it to reconnect. Long-press it to forget it. Turning Wireless
+debugging off and on again changes the connect port, so update the port once
+before tapping the saved device.
+
+The phone being mirrored must stay awake and connected. While mirroring, the
+bottom bar offers **Power**, **Screen off**, **Shot** (screenshot) and **View**
+(orientation mode). The display is restored when you close the mirror.
 
 ---
 
 ## 7. Known limits of this MVP
 
-- **Touch and navigation only.** No hardware keyboard, clipboard or audio yet.
-- Manual ports. No mDNS auto-discovery yet.
-- Fixed video settings: max 1280 px, 30 fps, 8 Mbps, H.264.
+- **Touch and navigation only.** No hardware keyboard, clipboard, recording or
+  audio yet.
+- Manual ports. No mDNS auto-discovery yet. A saved device only reconnects by
+  itself while Phone A keeps the same connect port; after a reboot the port
+  usually changes and must be entered again.
+- Retries use the same port and back off to 30 seconds. Pairing/auth errors
+  stop the loop instead of retrying.
+- Video is always H.264. Quality presets are applied when a session starts, not
+  to an already-running session.
 - Android 8.0+ on Phone B (the app), Android 11+ on Phone A for pairing.
 - Some vendor ROMs kill background network connections. Keep the app in the
   foreground and disable battery optimization for it.
@@ -287,6 +324,10 @@ debugging off and on again changes the connect port.
 | Pairing succeeds but connect times out | Using the pairing port instead of the connect port, or the port changed. |
 | "Could not open localabstract:scrcpy_…" | scrcpy-server failed to start. The app shows the tail of the server log. Check Android version and that the asset exists. |
 | "Allow USB debugging?" keeps appearing | Pairing key was not stored. Forget Phone A's pairing and pair again. |
+| Saved device keeps failing | Phone A's connect port changed after a reboot or Wireless debugging toggle. Enter the new port once. |
+| "Connection lost… Retrying in …" forever | Phone A is off-network or the port is wrong. Check Wi-Fi and the connect port; pairing errors stop retrying automatically. |
+| Screen off leaves Phone A dark | Close the mirror and reconnect once. The app sends power-on on exit and the server is started with `cleanup=true`. |
+| Screenshot is black | The app is showing DRM-protected content, or no frame has arrived yet. |
 | Black screen but no error | Codec/decoder issue. Try reconnecting; check `logcat` for `scrcpy-decoder`. |
 | Video is rotated or stretched | Rotation is handled by session packets; if the app is letterboxing, that is expected. |
 
@@ -312,10 +353,12 @@ storage. Still:
 
 ```text
 app/src/main/java/dev/phonemirror/app/
-  MainActivity.kt       IP / ports / code, pairing
-  MirrorActivity.kt     full-screen TextureView, touch mapping, nav buttons
-  MirrorSession.kt      connect → push → start → video + control sockets
-  ControlProtocol.kt    scrcpy 5.0.1 touch/key/text/scroll serialization
+  MainActivity.kt       IP / ports / code, pairing, saved devices, quality
+  MirrorActivity.kt     full-screen TextureView, touch, controls, screenshots
+  MirrorSession.kt      connect → push → start → video + control, retry loop
+  ControlProtocol.kt    scrcpy 5.0.1 touch/key/text/scroll/power serialization
+  AppPrefs.kt           saved devices, quality presets and view mode
+  RetryPolicy.kt        reconnect backoff delays
   AdbIdentity.kt        RSA key + self-signed certificate
   SyncPush.kt           minimal ADB sync file push
   ScrcpyProtocol.kt     5.0.1 header parsing
